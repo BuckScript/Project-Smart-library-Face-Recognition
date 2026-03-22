@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Face-Recognition
 DEVELOPMENT OF A SMART LIBRARY SYSTEM BASED ON FACE RECOGNITION USING THE FACENET METHOD AND  CLOUD DATABASE
 🚀 Smart Library System (Face Recognition Powered)
@@ -99,3 +100,7 @@ Feel free to connect or collaborate 🚀
 
 📌 Keywords
 Face Recognition | FaceNet | Deep Learning | Firebase | Cloud Database | Smart Library | Computer Vision
+=======
+# Project-Smart-library-Face-Recognition
+DEVELOPMENT OF A SMART LIBRARY SYSTEM BASED ON FACE RECOGNITION USING THE FACENET METHOD AND  CLOUD DATABASE
+>>>>>>> c68f7cfd57e7dbccda9f49e082b7f80cd69a7c5d
