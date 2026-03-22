@@ -1,4 +1,6 @@
-<<<<<<< HEAD
+## 🌐 Live Demo
+(https://project-smart-library-face-recognit.vercel.app/)
+
 # Face-Recognition
 DEVELOPMENT OF A SMART LIBRARY SYSTEM BASED ON FACE RECOGNITION USING THE FACENET METHOD AND  CLOUD DATABASE
 🚀 Smart Library System (Face Recognition Powered)
