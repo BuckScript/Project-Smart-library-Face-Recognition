@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>FaceLibrary — Daftar Buku</title>
+
+  <link rel="stylesheet" href="./styles.css"/>
+
+  <!-- QR Scanner -->
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <!-- Firebase -->
+  <script type="module" src="./scripts/firebase.js"></script>
+
+  <style>
+    #preview.thumb {
+      width: 100%;
+      max-width: 320px;
+      height: 360px;
+      border: 1px solid #cbd5e1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f8fafc;
+      border-radius: 8px;
+    }
+
+    #scanOverlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,.75);
+      display: none; align-items: center; justify-content: center; z-index: 9999;
+    }
+    #scanBox {
+      width: 88vw; max-width: 600px;
+      background:#0b1020; border-radius: 12px; overflow: hidden;
+      position: relative; border: 2px solid #22d3ee; padding:12px;
+    }
+    #scanClose { position:absolute; top:8px; right:8px; z-index:2 }
+    #scanArea { width:100%; }
+  </style>
+</head>
+<body data-page="buku">
+
+  <nav class="nav">
+    <div class="brand">📚 FaceLibrary</div>
+    <a href="./index.html">Dashboard</a>
+    <a href="./daftar.html">Daftar</a>
+    <a href="./pinjam.html">Pinjam</a>
+    <a href="./riwayat.html">Riwayat</a>
+    <a class="active" href="./buku.html">Daftar Buku</a>
+  </nav>
+
+  <main class="container">
+
+    <div class="card">
+      <h2>Daftarkan Buku</h2>
+
+      <div class="row" style="grid-template-columns: 1fr 1fr;">
+        <div>
+          <label>Gambar Sampul</label>
+          <input type="file" id="cover" accept="image/*" class="input"/>
+          <div id="preview" class="thumb" style="margin-top:8px;display:flex;align-items:center;justify-content:center;">Preview</div>
+          <p class="small">Gambar akan dikompres otomatis (max ~320px, kualitas 0.7).</p>
+        </div>
+
+        <div>
+          <div class="stack">
+            <div>
+              <label>Judul Buku</label>
+              <input id="title" class="input" placeholder="Judul"/>
+            </div>
+            <div>
+              <label>Pengarang</label>
+              <input id="author" class="input" placeholder="Pengarang"/>
+            </div>
+            <div>
+              <label>Penerbit</label>
+              <input id="publisher" class="input" placeholder="Penerbit"/>
+            </div>
+
+            <div>
+              <label>Kode Buku (QR)</label>
+              <div style="display:flex; gap:8">
+                <input id="barcode" class="input" placeholder="Scan QR untuk mengisi…"/>
+                <button class="btn" id="btnScanBarcode" type="button">Scan QR</button>
+              </div>
+              <p class="small">Arahkan kamera ke QR code.</p>
+            </div>
+
+            <div style="display:flex;gap:8;align-items:center">
+              <button class="btn" id="btnSave" disabled>Simpan Buku</button>
+              <span id="status" class="small"></span>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+
+    <div class="card" style="margin-top:12px">
+      <h3>Terakhir Ditambahkan</h3>
+      <div id="list" class="stack" style="margin-top:8px"></div>
+    </div>
+
+  </main>
+
+  <!-- QR Overlay -->
+  <div id="scanOverlay">
+    <div id="scanBox">
+      <button class="btn" id="scanClose">Tutup</button>
+      <div style="color:#e2e8f0; margin:4px 0 8px 0; font-weight:600">Scan QR Buku</div>
+      <div id="scanArea"></div>
+    </div>
+  </div>
+
+  <script type="module">
+
+    import { initFirebase, db, ensureAnonAuth } from './scripts/firebase.js';
+    import { fileToDownscaledDataUrl, qs } from './scripts/utils.js';
+
+    // Firestore modular
+    import {
+      collection,
+      doc,
+      setDoc,
+      getDocs,
+      query,
+      orderBy,
+      limit,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+
+    // Init
+    initFirebase();
+    await ensureAnonAuth();
+    const FS = db();
+
+    const cover     = qs('#cover');
+    const preview   = qs('#preview');
+    const title     = qs('#title');
+    const author    = qs('#author');
+    const publisher = qs('#publisher');
+    const barcode   = qs('#barcode');
+    const btnSave   = qs('#btnSave');
+    const statusEl  = qs('#status');
+    const btnScanBarcode = qs('#btnScanBarcode');
+
+    const overlay   = qs('#scanOverlay');
+    const scanArea  = qs('#scanArea');
+    const scanClose = qs('#scanClose');
+
+    let coverB64 = "";
+
+
+    // --- Upload Sampul ---
+    cover.addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+
+      coverB64 = await fileToDownscaledDataUrl(f, 320, 0.7);
+
+      preview.innerHTML = `<img src="${coverB64}" 
+        style="width:100%;height:100%;object-fit:contain;border-radius:8px;background:#f1f5f9;">`;
+
+      validate();
+    });
+
+
+    // --- Validation ---
+    function validate(){
+      btnSave.disabled = !(title.value.trim() && author.value.trim() &&
+                           publisher.value.trim() && barcode.value.trim() &&
+                           coverB64);
+    }
+
+    ['input','change'].forEach(ev => {
+      [title, author, publisher, barcode].forEach(el => el.addEventListener(ev, validate));
+    });
+
+
+    // --- Simpan Buku ---
+    btnSave.onclick = async () => {
+      try {
+        btnSave.disabled = true;
+        statusEl.textContent = 'Menyimpan…';
+
+        const book = {
+          title: title.value.trim(),
+          author: author.value.trim(),
+          publisher: publisher.value.trim(),
+          barcode: barcode.value.trim(),
+          coverB64,
+          createdAt: serverTimestamp(),   // modular OK
+        };
+
+        await setDoc(doc(FS, "books", book.barcode), book);
+
+        alert('Buku tersimpan ✅');
+
+        // Reset
+        cover.value = "";
+        coverB64 = "";
+        preview.textContent = "Preview";
+        title.value = author.value = publisher.value = barcode.value = "";
+        statusEl.textContent = "";
+
+        validate();
+        loadRecent();
+
+      } catch (e) {
+        alert('Gagal simpan: ' + e.message);
+        statusEl.textContent = '';
+        btnSave.disabled = false;
+      }
+    };
+
+
+    // --- Load Buku Terbaru ---
+    async function loadRecent(){
+      const list = qs('#list');
+      list.innerHTML = '';
+
+      const qref = query(
+        collection(FS, "books"),
+        orderBy("createdAt", "desc"),
+        limit(10)
+      );
+
+      const snap = await getDocs(qref);
+
+      if (snap.empty) {
+        list.innerHTML = '<p class="small">Belum ada buku.</p>';
+        return;
+      }
+
+      snap.forEach(d=>{
+        const b = d.data();
+
+        const coverHtml = b.coverB64
+          ? `<img src="${b.coverB64}" style="width:100%;height:100%;object-fit:cover">`
+          : '📘';
+
+        const row = document.createElement('div');
+        row.className = 'rowcard';
+
+        row.innerHTML = `
+          <div style="display:flex;gap:8;align-items:center">
+            <div class="thumb" style="width:56px;height:56px;overflow:hidden">${coverHtml}</div>
+            <div>
+              <div><b>${b.title}</b></div>
+              <div class="small">${b.author} — ${b.publisher}</div>
+              <div class="small">Kode: ${b.barcode}</div>
+            </div>
+          </div>
+        `;
+
+        list.appendChild(row);
+      });
+    }
+
+    loadRecent();
+
+
+    // --- QR Scanner ---
+    let scanner = null;
+
+    function startQRScanner() {
+      overlay.style.display = 'flex';
+      scanArea.innerHTML = '';
+
+      const div = document.createElement('div');
+      div.id   = 'qr-reader';
+      div.style.width = '100%';
+      scanArea.appendChild(div);
+
+      scanner = new Html5QrcodeScanner('qr-reader', {
+        fps: 12,
+        qrbox: { width: 280, height: 280 },
+        rememberLastUsedCamera: true,
+        showTorchButtonIfSupported: true,
+        aspectRatio: 1.333
+      });
+
+      scanner.render(onScanSuccess, onScanError);
+    }
+
+    function stopQRScanner() {
+      overlay.style.display = 'none';
+      try { scanner?.clear(); } catch {}
+      scanner = null;
+    }
+
+    function onScanSuccess(decodedText){
+      barcode.value = decodedText.trim();
+      validate();
+      stopQRScanner();
+    }
+
+    function onScanError(err){
+      // abaikan
+    }
+
+    btnScanBarcode.onclick = startQRScanner;
+    scanClose.onclick      = stopQRScanner;
+    overlay.addEventListener('click', e=>{
+      if (e.target === overlay) stopQRScanner();
+    });
+
+  </script>
+
+</body>
+</html>

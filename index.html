@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8"/>
+<title>FaceLibrary — Dashboard</title>
+<link rel="stylesheet" href="./styles.css"/>
+<script src="https://cdn.jsdelivr.net/npm/face-api.js"></script>
+<!-- HAPUS semua script Firebase Compat ini -->
+</head>
+<body data-page="dashboard">
+<nav class="nav">
+<div class="brand">📚 FaceLibrary</div>
+<a id="nav-dashboard" class="active" href="./index.html">Dashboard</a>
+<a id="nav-daftar" href="./daftar.html">Daftar</a>
+<a id="nav-pinjam" href="./pinjam.html">Pinjam</a>
+<a id="nav-riwayat" href="./riwayat.html">Riwayat</a>
+<a href="./buku.html">Daftar Buku</a>
+</nav>
+
+<main class="container">
+<div class="row">
+<div class="card">
+<h2>Statistik</h2>
+<div id="stats">Memuat…</div>
+</div>
+<div class="card">
+<h2>Halo....</h2>
+<ul>
+<li>Selamat datang di Perpustakaan, ingin pinjam buku apa hari ini?</li>
+<li>Dibuat dalam rangka menyelesaikan skripsi</li>
+</ul>
+</div>
+</div>
+</main>
+
+<script type="module">
+import { initFirebase, db } from './scripts/firebase.js';
+// Import fungsi Firestore yang dibutuhkan
+import { 
+  collection, 
+  getDocs 
+} from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+// Inisialisasi Firebase
+initFirebase();
+const firestore = db();
+
+// Ambil data dari Firestore
+Promise.all([
+  getDocs(collection(firestore, 'users')),
+  getDocs(collection(firestore, 'loans'))
+]).then(([usersSnapshot, loansSnapshot]) => {
+  const el = document.getElementById('stats');
+  el.innerHTML = `<div class="row">
+    <div class="card" style="margin:0">
+      <div class="small">Total Anggota</div>
+      <div style="font-size:24px;font-weight:700">${usersSnapshot.size}</div>
+    </div>
+    <div class="card" style="margin:0">
+      <div class="small">Total Peminjaman</div>
+      <div style="font-size:24px;font-weight:700">${loansSnapshot.size}</div>
+    </div>
+  </div>`;
+}).catch(error => {
+  console.error('Error loading stats:', error);
+  document.getElementById('stats').innerHTML = 'Error memuat data';
+});
+</script>
+</body>
+</html>

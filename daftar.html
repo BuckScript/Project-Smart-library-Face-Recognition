@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>FaceLibrary — Daftar</title>
+
+  <!-- Styles -->
+  <link rel="stylesheet" href="./styles.css"/>
+
+  <!-- face-api.js -->
+  <script src="https://unpkg.com/face-api.js@0.22.2/dist/face-api.min.js"></script>
+
+  <!-- HAPUS Firebase Compat - Pakai Modular v9 -->
+
+  <!-- Modules kita -->
+  <script type="module" src="./scripts/firebase.js"></script>
+  <script type="module" src="./scripts/face.js"></script>
+  <script type="module" src="./scripts/utils.js"></script>
+</head>
+<body data-page="daftar">
+  <!-- NAVBAR -->
+  <nav class="nav">
+    <div class="brand">📚 FaceLibrary</div>
+    <a href="./index.html">Dashboard</a>
+    <a class="active" href="./daftar.html">Daftar</a>
+    <a href="./pinjam.html">Pinjam</a>
+    <a href="./riwayat.html">Riwayat</a>
+    <a href="./buku.html">Daftar Buku</a>
+  </nav>
+
+  <!-- MAIN -->
+  <main class="container">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h2>Daftar Peminjam</h2>
+        <span id="mstatus" class="small">Memuat model…</span>
+      </div>
+
+      <div class="row">
+        <!-- Kamera -->
+        <div>
+          <div class="aspect-video">
+            <video id="video" playsinline></video>
+          </div>
+          <div style="display:flex;gap:8;margin-top:8">
+            <button class="btn" id="btnShot">Ambil 1 Foto</button>
+            <button class="btn" id="btnAuto" style="background:#334155">Auto 5x</button>
+          </div>
+          <p class="small">Ambil 5 foto wajah (variasi ringan, pencahayaan bagus).</p>
+        </div>
+
+        <!-- Form + Thumbnail -->
+        <div>
+          <div class="grid5" id="thumbs">
+            <div class="thumb">1</div>
+            <div class="thumb">2</div>
+            <div class="thumb">3</div>
+            <div class="thumb">4</div>
+            <div class="thumb">5</div>
+          </div>
+
+          <div class="row" style="grid-template-columns:1fr 1fr; margin-top:8px">
+            <div>
+              <label>Nama</label>
+              <input class="input" id="name" placeholder="Budi Pustaka"/>
+            </div>
+            <div>
+              <label>Jenis Kelamin</label>
+              <select class="select" id="gender">
+                <option value="">— Pilih —</option>
+                <option>Laki-laki</option>
+                <option>Perempuan</option>
+                <option>Lainnya</option>
+              </select>
+            </div>
+            <div>
+              <label>Umur</label>
+              <input type="number" class="input" id="age" placeholder="21"/>
+            </div>
+            <div>
+              <label>Pekerjaan</label>
+              <input class="input" id="job" placeholder="Mahasiswa / Guru / dll"/>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8;align-items:center;margin-top:8px">
+            <button class="btn" id="btnSave" disabled>Simpan</button>
+            <span class="small" id="status"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Logic halaman daftar -->
+  <script type="module">
+    import { initFirebase, db, ensureAnonAuth } from './scripts/firebase.js';
+    import { ensureModels, warmupDetector, detectDescriptorFromB64 } from './scripts/face.js';
+    import { startCamera, captureDownscaledDataUrl, qs } from './scripts/utils.js';
+
+    // Import Firestore Modular v9
+    import { 
+      doc,
+      setDoc,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    const video   = document.getElementById('video');
+    const btnShot = document.getElementById('btnShot');
+    const btnAuto = document.getElementById('btnAuto');
+    const btnSave = document.getElementById('btnSave');
+    const mstatus = document.getElementById('mstatus');
+    const status  = document.getElementById('status');
+    const slots   = Array.from(document.getElementById('thumbs').children);
+
+    initFirebase();
+    const firestore = db();
+
+    let captures = [];
+    let modelReady = false;
+
+    (async () => {
+      await ensureAnonAuth();
+      await startCamera(video);
+      await ensureModels();
+      await warmupDetector();
+      mstatus.textContent = 'Model siap ✅';
+      modelReady = true;
+    })();
+
+    function validate() {
+      const ok = captures.length === 5 &&
+        qs('#name').value.trim() &&
+        qs('#gender').value &&
+        qs('#age').value &&
+        qs('#job').value.trim();
+      btnSave.disabled = !ok;
+    }
+
+    async function captureOnce() {
+      if (!modelReady) return;
+      if (captures.length >= 5) return;
+
+      const b64 = captureDownscaledDataUrl(video, 224, 0.6);
+
+      const desc = await detectDescriptorFromB64(b64);
+      if (!desc) { 
+        alert('Wajah tidak terdeteksi. Coba atur posisi/cahaya.'); 
+        return; 
+      }
+
+      captures.push(b64);
+      const idx = captures.length - 1;
+      slots[idx].innerHTML = `<img src="${b64}" style="width:100%;height:100%;object-fit:cover">`;
+      validate();
+    }
+
+    btnShot.onclick = () => captureOnce();
+
+    btnAuto.onclick = async () => {
+      for (let i = captures.length; i < 5; i++) {
+        await new Promise(r => setTimeout(r, 500));
+        await captureOnce();
+      }
+    };
+
+    ['name','gender','age','job'].forEach(id =>
+      document.getElementById(id).addEventListener('input', validate)
+    );
+
+    btnSave.onclick = async () => {
+      try {
+        btnSave.disabled = true;
+        status.textContent = 'Menghitung embedding…';
+
+        // Hitung 5 embedding dari 5 foto
+        const descriptorsArr = [];
+        for (const b64 of captures) {
+          const d = await detectDescriptorFromB64(b64);
+          if (!d) throw new Error('Ada foto yang tidak terdeteksi wajahnya.');
+          descriptorsArr.push(Array.from(d));
+        }
+        if (descriptorsArr.length !== 5) {
+          throw new Error('Embedding kurang. Pastikan 5 foto terdeteksi wajah.');
+        }
+
+        // Konversi array-of-arrays -> MAP { d1: [...], d2: [...], ... }
+        const descriptorsMap = {};
+        descriptorsArr.forEach((arr, i) => {
+          descriptorsMap['d' + (i + 1)] = arr;
+        });
+
+        status.textContent = 'Menyimpan ke Firestore…';
+
+        const name   = qs('#name').value.trim();
+        const gender = qs('#gender').value;
+        const age    = Number(qs('#age').value || 0);
+        const job    = qs('#job').value.trim();
+
+        const userId = `${name.toLowerCase().replace(/\s+/g,'-')}-${Date.now()}`;
+        
+        // MODULAR v9: setDoc dengan doc reference
+        await setDoc(doc(firestore, 'users', userId), {
+          name, gender, age, job,
+          createdAt: serverTimestamp(),
+          face: {
+            imagesB64: captures,
+            descriptors: descriptorsMap
+          }
+        });
+
+        alert('Pendaftaran berhasil ✅');
+        location.href = './index.html';
+      } catch (e) {
+        console.error('Error saat daftar:', e);
+        alert('Gagal: ' + e.message);
+      } finally {
+        status.textContent = '';
+        btnSave.disabled = false;
+        validate();
+      }
+    };
+  </script>
+</body>
+</html>

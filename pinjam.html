@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>FaceLibrary — Pinjam</title>
+
+  <link rel="stylesheet" href="./styles.css"/>
+
+  <!-- face-api.js -->
+  <script src="https://unpkg.com/face-api.js@0.22.2/dist/face-api.min.js"></script>
+
+  <!-- html5-qrcode (QR Scanner) -->
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <!-- HAPUS Firebase Compat - Kita pakai Modular v9 -->
+
+  <!-- Modules kita -->
+  <script type="module" src="./scripts/firebase.js"></script>
+  <script type="module" src="./scripts/face.js"></script>
+  <script type="module" src="./scripts/utils.js"></script>
+  <script type="module" src="./scripts/receipt.js"></script>
+
+  <style>
+    /* Overlay scanner */
+    #scanOverlay {
+      position: fixed; inset: 0; background: rgba(0,0,0,.75);
+      display: none; align-items: center; justify-content: center; z-index: 9999;
+    }
+    #scanBox {
+      width: 88vw; max-width: 600px; background:#0b1020; border-radius: 12px; overflow: hidden;
+      position: relative; border: 2px solid #22d3ee; padding:12px;
+    }
+    #scanClose { position:absolute; top:8px; right:8px; z-index:2 }
+    #scanArea { width:100%; }
+  </style>
+</head>
+<body data-page="pinjam">
+  <!-- NAVBAR -->
+  <nav class="nav">
+    <div class="brand">📚 FaceLibrary</div>
+    <a href="./index.html">Dashboard</a>
+    <a href="./daftar.html">Daftar</a>
+    <a class="active" href="./pinjam.html">Pinjam</a>
+    <a href="./riwayat.html">Riwayat</a>
+    <a href="./buku.html">Daftar Buku</a>
+  </nav>
+
+  <main class="container">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <h2>Verifikasi Wajah</h2>
+        <span id="mstatus" class="small">Memuat model & data…</span>
+      </div>
+
+      <div class="row">
+        <!-- Kamera & Scan -->
+        <div>
+          <div class="aspect-video">
+            <video id="video" playsinline></video>
+          </div>
+          <div style="display:flex;gap:8;margin-top:8">
+            <button class="btn" id="btnScan">Scan Wajah</button>
+            <button class="btn" id="btnLoop" style="background:#334155">Auto Scan</button>
+            <button class="btn" id="btnNext" disabled>Selanjutnya ➜</button>
+          </div>
+          <p class="small" id="who">Belum dikenali.</p>
+        </div>
+
+        <!-- Panel Info -->
+        <div>
+          <div class="stack">
+            <div class="rowcard">
+              <div><b>Status</b></div>
+              <div id="status" class="small">Menyiapkan kamera…</div>
+            </div>
+            <div class="rowcard">
+              <div><b>Petunjuk</b></div>
+              <div class="small">Arahkan wajah ke kamera. Setelah dikenali, lanjut scan <b>QR</b> buku atau isi manual.</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- STEP 2: Form Peminjaman -->
+    <div id="loanCard" class="card" style="display:none;margin-top:12px">
+      <h2>Form Peminjaman Buku</h2>
+      <p class="small" id="userInfo">Peminjam: —</p>
+
+      <div class="row" style="grid-template-columns:1fr 1fr">
+        <div>
+          <label>Kode Buku (QR)</label>
+          <div style="display:flex; gap:8">
+            <input class="input" id="barcode" placeholder="Scan / ketik kode"/>
+            <button class="btn" id="btnScanBarcode" type="button">Scan QR</button>
+            <button class="btn" id="btnFetch" type="button">Cek</button>
+          </div>
+          <p class="small">Scan atau masukkan kode untuk mengisi data buku otomatis.</p>
+        </div>
+        <div>
+          <label>Judul Buku</label>
+          <input class="input" id="title" placeholder="Judul"/>
+        </div>
+        <div>
+          <label>Pengarang</label>
+          <input class="input" id="author" placeholder="Pengarang"/>
+        </div>
+        <div>
+          <label>Penerbit</label>
+          <input class="input" id="publisher" placeholder="Penerbit"/>
+        </div>
+        <div>
+          <label>Lama Pinjam (hari)</label>
+          <input type="number" class="input" id="days" value="7" min="1" max="30"/>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8;align-items:center;margin-top:8px">
+        <button class="btn" id="btnBorrow">Pinjam</button>
+        <span class="small" id="loanStatus"></span>
+      </div>
+    </div>
+  </main>
+
+  <!-- Overlay scanner QR -->
+  <div id="scanOverlay">
+    <div id="scanBox">
+      <button class="btn" id="scanClose">Tutup</button>
+      <div style="color:#e2e8f0; margin:4px 0 8px 0; font-weight:600">Scan QR Buku</div>
+      <div id="scanArea"></div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initFirebase, db, ensureAnonAuth } from './scripts/firebase.js';
+    import { ensureModels, warmupDetector, makeMatcher, detectDescriptorFromB64 } from './scripts/face.js';
+    import { startCamera, captureDownscaledDataUrl, qs, sleep } from './scripts/utils.js';
+    import { printReceipt } from './scripts/receipt.js';
+
+    // Import Firestore functions (Modular v9)
+    import { 
+      collection, 
+      getDocs, 
+      getDoc,
+      doc,
+      addDoc, 
+      Timestamp,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    // ===== refs
+    const video     = qs('#video');
+    const btnScan   = qs('#btnScan');
+    const btnLoop   = qs('#btnLoop');
+    const btnNext   = qs('#btnNext');
+    const whoEl     = qs('#who');
+    const mstatus   = qs('#mstatus');
+    const statusEl  = qs('#status');
+
+    const loanCard  = qs('#loanCard');
+    const userInfo  = qs('#userInfo');
+    const btnBorrow = qs('#btnBorrow');
+    const loanStatus= qs('#loanStatus');
+
+    const ipBarcode = qs('#barcode');
+    const ipTitle   = qs('#title');
+    const ipAuthor  = qs('#author');
+    const ipPublisher = qs('#publisher');
+    const ipDays    = qs('#days');
+    const btnScanBarcode = qs('#btnScanBarcode');
+    const btnFetch  = qs('#btnFetch');
+
+    const overlay   = qs('#scanOverlay');
+    const scanArea  = qs('#scanArea');
+    const scanClose = qs('#scanClose');
+
+    // ===== init
+    initFirebase();
+    await ensureAnonAuth();
+    const firestore = db();
+
+    let matcher = null;
+    let identified = null; // { userId, name }
+
+    (async () => {
+      try {
+        statusEl.textContent = 'Menyalakan kamera…';
+        await startCamera(video);
+        statusEl.textContent = 'Memuat model…';
+        await ensureModels();
+        await warmupDetector();
+        mstatus.textContent = 'Model siap. Memuat data user…';
+
+        // ambil users (descriptors map -> array) - MODULAR v9
+        const snap = await getDocs(collection(firestore, 'users'));
+        const labeled = [];
+        snap.forEach(docSnapshot => {
+          const d = docSnapshot.data();
+          const map = d?.face?.descriptors;
+          if (map && typeof map === 'object') {
+            const descs = Object.values(map);
+            if (descs.length) {
+              labeled.push({
+                label: JSON.stringify({ id: docSnapshot.id, name: d.name }),
+                descriptors: descs
+              });
+            }
+          }
+        });
+        if (!labeled.length) {
+          mstatus.textContent = 'Belum ada user terdaftar.';
+          statusEl.textContent = 'Daftarkan wajah di halaman Daftar.';
+          btnScan.disabled = true;
+          btnLoop.disabled = true;
+          return;
+        }
+        matcher = makeMatcher(labeled, 0.6);
+        mstatus.textContent = `Siap. ${labeled.length} wajah terdaftar.`;
+        statusEl.textContent = 'Arahkan wajah ke kamera, lalu klik Scan.';
+      } catch (e) {
+        console.error(e);
+        statusEl.textContent = 'Gagal inisialisasi: ' + e.message;
+      }
+    })();
+
+    async function scanOnce() {
+      if (!matcher) return;
+      const b64 = captureDownscaledDataUrl(video, 224, 0.7);
+      const desc = await detectDescriptorFromB64(b64);
+      if (!desc) {
+        whoEl.textContent = 'Wajah tidak terdeteksi. Coba lagi.';
+        identified = null;
+        btnNext.disabled = true;
+        return;
+      }
+
+      const best = matcher.findBestMatch(new Float32Array(desc));
+      if (!best || best.label === 'unknown' || best.distance > 0.6) {
+        whoEl.textContent = 'Tidak dikenali.';
+        identified = null;
+        btnNext.disabled = true;
+        return;
+      }
+
+      const { id, name } = JSON.parse(best.label);
+      whoEl.textContent = `✅ Dikenali: ${name} (jarak: ${best.distance.toFixed(3)})`;
+      identified = { userId: id, name };
+      btnNext.disabled = false;
+    }
+
+    // ===== events (wajah)
+    let looping = false;
+    btnScan.onclick = scanOnce;
+    btnLoop.onclick = async () => {
+      looping = !looping;
+      btnLoop.textContent = looping ? 'Stop Auto' : 'Auto Scan';
+      while (looping) {
+        await scanOnce();
+        await sleep(600);
+      }
+    };
+    btnNext.onclick = () => {
+      if (!identified) return;
+      loanCard.style.display = '';
+      userInfo.textContent = `Peminjam: ${identified.name}`;
+      loanCard.scrollIntoView({ behavior: 'smooth' });
+    };
+
+    // ===== buku: fetch by kode (QR payload) - MODULAR v9
+    async function fetchBook(code) {
+      if (!code) return null;
+      const docRef = doc(firestore, 'books', String(code));
+      const docSnap = await getDoc(docRef);
+      return docSnap.exists() ? docSnap.data() : null;
+    }
+
+    btnFetch.onclick = async () => {
+      const code = ipBarcode.value.trim();
+      if (!code) return;
+      const b = await fetchBook(code);
+      if (!b) { alert('Buku tidak ditemukan. Daftarkan di menu Daftar Buku.'); return; }
+      ipTitle.value = b.title || '';
+      ipAuthor.value = b.author || '';
+      ipPublisher.value = b.publisher || '';
+    };
+
+    // =========================
+    // Scanner QR (html5-qrcode)
+    // =========================
+    let scanner = null;
+
+    function startQRScanner() {
+      overlay.style.display = 'flex';
+      scanArea.innerHTML = '';
+
+      const readerDiv = document.createElement('div');
+      readerDiv.id = 'qr-reader';
+      readerDiv.style.width = '100%';
+      scanArea.appendChild(readerDiv);
+
+      scanner = new Html5QrcodeScanner('qr-reader', {
+        fps: 12,
+        qrbox: { width: 280, height: 280 },
+        rememberLastUsedCamera: true,
+        showTorchButtonIfSupported: true,
+        aspectRatio: 1.333
+      });
+
+      scanner.render(onScanSuccess, onScanError);
+    }
+
+    function stopQRScanner() {
+      overlay.style.display = 'none';
+      try { scanner?.clear(); } catch {}
+      scanner = null;
+    }
+
+    async function onScanSuccess(decodedText) {
+      const code = decodedText.trim();
+      ipBarcode.value = code;
+
+      // Auto-fetch data buku (kalau ada)
+      const b = await fetchBook(code);
+      if (b) {
+        ipTitle.value = b.title || '';
+        ipAuthor.value = b.author || '';
+        ipPublisher.value = b.publisher || '';
+      }
+
+      stopQRScanner();
+    }
+
+    function onScanError(_err) {
+      // diamkan; library auto-retry
+    }
+
+    btnScanBarcode.onclick = startQRScanner;
+    scanClose.onclick = stopQRScanner;
+    overlay.addEventListener('click', (e)=>{ if(e.target===overlay) stopQRScanner(); });
+
+    // ===== submit pinjaman - MODULAR v9
+    btnBorrow.onclick = async () => {
+      try {
+        if (!identified) { alert('Belum ada wajah yang dikenali.'); return; }
+
+        const title = ipTitle.value.trim();
+        const author = ipAuthor.value.trim();
+        const publisher = ipPublisher.value.trim();
+        const days = Math.max(1, Math.min(30, Number(ipDays.value || 7)));
+
+        if (!title || !author || !publisher) {
+          alert('Lengkapi data buku.');
+          return;
+        }
+
+        loanStatus.textContent = 'Menyimpan pinjaman…';
+        btnBorrow.disabled = true;
+
+        const now = new Date();
+        const due = new Date(now.getTime() + days*24*60*60*1000);
+
+        const loanDoc = {
+          userId: identified.userId,
+          userName: identified.name,
+          title, author, publisher, days,
+          borrowedAt: serverTimestamp(),
+          dueAt: Timestamp.fromDate(due),
+          barcode: ipBarcode.value.trim() || null
+        };
+
+        const ref = await addDoc(collection(firestore, 'loans'), loanDoc);
+
+        // Invoice
+        printReceipt({
+          id: ref.id,
+          userName: identified.name,
+          title, author, publisher,
+          days,
+          borrowedAt: now,
+          dueAt: due,
+          projectName: 'FaceLibrary'
+        });
+
+        alert('Pinjaman tersimpan ✅');
+        ipTitle.value = ipAuthor.value = ipPublisher.value = ipBarcode.value = '';
+        btnBorrow.disabled = false;
+        loanStatus.textContent = '';
+      } catch (e) {
+        console.error('Error saat pinjam:', e);
+        alert('Gagal simpan: ' + e.message);
+        btnBorrow.disabled = false;
+        loanStatus.textContent = '';
+      }
+    };
+  </script>
+</body>
+</html>

@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>FaceLibrary — Riwayat</title>
+
+  <link rel="stylesheet" href="./styles.css"/>
+
+  <!-- Modules -->
+  <script type="module" src="./scripts/firebase.js"></script>
+  <script type="module" src="./scripts/receipt.js"></script>
+</head>
+<body data-page="riwayat">
+  <nav class="nav">
+    <div class="brand">📚 FaceLibrary</div>
+    <a href="./index.html">Dashboard</a>
+    <a href="./daftar.html">Daftar</a>
+    <a href="./pinjam.html">Pinjam</a>
+    <a class="active" href="./riwayat.html">Riwayat</a>
+    <a href="./buku.html">Daftar Buku</a>
+  </nav>
+
+  <main class="container">
+    <div class="card">
+      <h2>Riwayat Peminjaman</h2>
+      <div id="list" class="stack" style="margin-top:8px">
+        <p class="small">Memuat data...</p>
+      </div>
+    </div>
+  </main>
+
+  <script type="module">
+    import { initFirebase, db, ensureAnonAuth } from './scripts/firebase.js';
+    import { printReceipt } from './scripts/receipt.js';
+
+    // Import Firestore Modular v9
+    import { 
+      collection,
+      query,
+      orderBy,
+      limit,
+      getDocs
+    } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+    // Initialize Firebase
+    initFirebase();
+    await ensureAnonAuth();
+    const firestore = db();
+
+    const list = document.getElementById('list');
+
+    function row(id, item) {
+      const toDate = (x) => {
+        if (x?.toDate) return x.toDate();
+        if (typeof x === 'string') return new Date(x);
+        if (x instanceof Date) return x;
+        return new Date();
+      };
+      
+      const due  = toDate(item.dueAt);
+      const when = toDate(item.borrowedAt);
+
+      const div = document.createElement('div');
+      div.className = 'rowcard';
+      div.innerHTML = `
+        <div style="flex:1">
+          <div><b>${item.title || 'Tanpa Judul'}</b> — ${item.author || 'Tanpa Pengarang'} (${item.publisher || 'Tanpa Penerbit'})</div>
+          <div class="small">
+            Peminjam: ${item.userName || 'Tidak Diketahui'} • 
+            Pinjam: ${when.toLocaleString('id-ID')} • 
+            Jatuh tempo: <b>${due.toLocaleDateString('id-ID')}</b>
+            ${item.barcode ? ` • Kode: ${item.barcode}` : ''}
+          </div>
+        </div>
+        <div style="display:flex;gap:8;align-items:center">
+          <button class="btn" data-print>Cetak</button>
+        </div>
+      `;
+      
+      div.querySelector('[data-print]').onclick = () => {
+        printReceipt({
+          id,
+          userName: item.userName || 'Tidak Diketahui',
+          title: item.title || 'Tanpa Judul',
+          author: item.author || 'Tanpa Pengarang',
+          publisher: item.publisher || 'Tanpa Penerbit',
+          days: item.days || 7,
+          borrowedAt: when,
+          dueAt: due,
+          projectName: 'FaceLibrary'
+        });
+      };
+      return div;
+    }
+
+    // Load data
+    try {
+      // Query dengan orderBy dan limit
+      const q = query(
+        collection(firestore, 'loans'),
+        orderBy('borrowedAt', 'desc'),
+        limit(100)
+      );
+      
+      const snap = await getDocs(q);
+      
+      // Clear loading message
+      list.innerHTML = '';
+      
+      if (snap.empty) {
+        list.innerHTML = '<p class="small">Belum ada pinjaman.</p>';
+      } else {
+        snap.forEach(docSnapshot => {
+          list.appendChild(row(docSnapshot.id, docSnapshot.data()));
+        });
+      }
+    } catch (e) {
+      console.error('Error loading riwayat:', e);
+      list.innerHTML = `<p class="small" style="color:#ef4444">Gagal memuat riwayat: ${e.message}</p>`;
+    }
+  </script>
+</body>
+</html>
